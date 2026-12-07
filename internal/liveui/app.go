@@ -879,8 +879,8 @@ func (a *App) Event(ctx context.Context, ev pluginapi.UIEvent, session *pluginap
 	case "continue_on_error":
 		s.ContinueOnError = ev.Value == "true"
 	case "output_dir_picker":
-		if strings.TrimSpace(ev.Value) != "" {
-			s.OutputDir = ev.Value
+		if d := expandHome(ev.Value); d != "" {
+			s.OutputDir = d
 		}
 	case "btn_toggle_subs_sb":
 		s.ShowSubsSB = !s.ShowSubsSB
@@ -1123,6 +1123,9 @@ func (a *App) reloadSettingsFromDiskLocked(force bool) bool {
 						for k, v := range loaded {
 							switch tv := v.(type) {
 							case string:
+								if k == "download_dir" && shouldKeepExpandedDir(merged[k], tv, force) {
+									continue
+								}
 								merged[k] = tv
 							case bool:
 								merged[k] = strconv.FormatBool(tv)
@@ -2420,14 +2423,53 @@ func selectedKeys(m map[string]bool) []string {
 	return out
 }
 
+func isTildePath(p string) bool {
+	p = strings.TrimSpace(p)
+	return p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)
+}
+
+// shouldKeepExpandedDir prevents a sidecar reload from overwriting a host-expanded
+// absolute directory setting with an empty value or an unexpanded tilde path
+// (since sidecar HOME/USERPROFILE points to a private work directory).
+func shouldKeepExpandedDir(existing, incoming string, isOpen bool) bool {
+	existing = strings.TrimSpace(existing)
+	if existing == "" || !filepath.IsAbs(existing) {
+		return false
+	}
+	incoming = strings.TrimSpace(incoming)
+	if incoming == "" {
+		return true
+	}
+	if !isTildePath(incoming) {
+		return false
+	}
+	if isOpen {
+		return true
+	}
+	suffix := strings.TrimPrefix(filepath.ToSlash(incoming), "~")
+	if suffix == "" || suffix == "/" {
+		return true
+	}
+	return strings.HasSuffix(strings.ToLower(filepath.ToSlash(filepath.Clean(existing))), strings.ToLower(suffix))
+}
+
 func expandHome(p string) string {
 	p = strings.TrimSpace(p)
-	if strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
+	if p == "" {
+		return ""
+	}
+	if p == "~" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Clean(home)
+		}
+		return p
+	}
+	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			return filepath.Join(home, p[2:])
 		}
 	}
-	return p
+	return filepath.Clean(p)
 }
 
 func sanitizeFilename(s string) string {

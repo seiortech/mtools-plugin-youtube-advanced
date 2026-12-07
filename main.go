@@ -198,12 +198,21 @@ func (r *ytRunner) Run(ctx context.Context, params pluginapi.RunParams, emit fun
 
 func expandHome(p string) string {
 	p = strings.TrimSpace(p)
-	if strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
+	if p == "" {
+		return ""
+	}
+	if p == "~" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Clean(home)
+		}
+		return p
+	}
+	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			return filepath.Join(home, p[2:])
 		}
 	}
-	return p
+	return filepath.Clean(p)
 }
 
 func firstInput(inputs map[string][]string, key string) string {

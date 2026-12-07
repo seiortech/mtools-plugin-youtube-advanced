@@ -1,4 +1,4 @@
-github.com/seiortech/mtools-sdk v0.2.15 h1:HVQKyR0qjUS4lbmNpmv6SjYCb56zCC7mpBnAoRm7SnA=
-github.com/seiortech/mtools-sdk v0.2.15/go.mod h1:un70tBvIpmdNd7fID+wTphhhTEP6JxdEK9OPw7rKmJ4=
+github.com/seiortech/mtools-sdk v0.2.16 h1:4jedby+ltGYoNWbHvgzA5sd16rDwMS0Vrh3GevQj1tI=
+github.com/seiortech/mtools-sdk v0.2.16/go.mod h1:un70tBvIpmdNd7fID+wTphhhTEP6JxdEK9OPw7rKmJ4=
 golang.org/x/image v0.48.0 h1:1AvuPcuoOTJpA7s4VZ5umrb90T3So0rkB/bSGmxkxik=
 golang.org/x/image v0.48.0/go.mod h1:mmtg64iqJKGqEgy+r13dfybl85tmxUd2lMnmaiSdWYY=

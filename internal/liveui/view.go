@@ -2,7 +2,6 @@ package liveui
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/engine"
@@ -2074,14 +2073,14 @@ func renderSidebarFooter(s State) pluginapi.UINode {
 			Disabled: !canExport,
 		}),
 	})
-	if lastOut := lastCompletedOutput(s.QueueItems); lastOut != "" && filepath.IsAbs(lastOut) && filepath.Clean(lastOut) == lastOut && len(lastOut) <= 1024 {
+	if lastOut, ok := pluginapi.SafeShellPath(lastCompletedOutput(s.QueueItems)); ok {
 		actionBtns = append(actionBtns, pluginapi.UINode{
 			ID:   "btn_reveal_last",
 			Kind: pluginapi.UINodeButton,
 			Props: mustProps(pluginapi.UIButtonProps{
 				Label:       "Reveal",
 				Variant:     "secondary",
-				ShellAction: "reveal",
+				ShellAction: pluginapi.ShellActionReveal,
 				ShellPath:   lastOut,
 			}),
 		})
@@ -2470,17 +2469,19 @@ func renderQueueRow(it queue.Item) pluginapi.UINode {
 
 	var actBtns []pluginapi.UINode
 	if it.Status == queue.StatusDone && len(it.Outputs) > 0 {
-		actBtns = append(actBtns, pluginapi.UINode{
-			ID:   "q_reveal_" + it.ID,
-			Kind: pluginapi.UINodeButton,
-			Props: mustProps(pluginapi.UIButtonProps{
-				Label:       "Reveal",
-				Variant:     "secondary",
-				Height:      28,
-				ShellAction: "reveal",
-				ShellPath:   it.Outputs[0],
-			}),
-		})
+		if safeOut, ok := pluginapi.SafeShellPath(it.Outputs[0]); ok {
+			actBtns = append(actBtns, pluginapi.UINode{
+				ID:   "q_reveal_" + it.ID,
+				Kind: pluginapi.UINodeButton,
+				Props: mustProps(pluginapi.UIButtonProps{
+					Label:       "Reveal",
+					Variant:     "secondary",
+					Height:      28,
+					ShellAction: pluginapi.ShellActionReveal,
+					ShellPath:   safeOut,
+				}),
+			})
+		}
 	}
 	if it.Status != queue.StatusRunning {
 		actBtns = append(actBtns, pluginapi.UINode{

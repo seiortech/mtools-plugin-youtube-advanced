@@ -771,3 +771,95 @@ func findNode(n pluginapi.UINode, id string) *pluginapi.UINode {
 	}
 	return nil
 }
+
+func TestRevealButtonsSafeShellPathValidation(t *testing.T) {
+	dir := t.TempDir()
+	uncleanAbs := filepath.Join(dir, "sub") + string(filepath.Separator) + ".." + string(filepath.Separator) + "video.mp4"
+	cleanAbs := filepath.Clean(uncleanAbs)
+	tooLongAbs := filepath.Join(dir, strings.Repeat("a", 1100)+".mp4")
+	ctrlAbs := filepath.Join(dir, "bad\nname.mp4")
+
+	app := NewApp(dir)
+	app.state.HasYTDLP = true
+	app.state.ActiveTab = "queue"
+	app.state.QueueItems = []queue.Item{
+		{ID: "rel", Title: "Relative", PresetName: "best_mp4", Status: queue.StatusDone, Outputs: []string{"relative/out.mp4"}},
+		{ID: "long", Title: "Long", PresetName: "best_mp4", Status: queue.StatusDone, Outputs: []string{tooLongAbs}},
+		{ID: "ctrl", Title: "Ctrl", PresetName: "best_mp4", Status: queue.StatusDone, Outputs: []string{ctrlAbs}},
+		{ID: "unclean", Title: "Unclean", PresetName: "best_mp4", Status: queue.StatusDone, Outputs: []string{uncleanAbs}},
+	}
+
+	tree := RenderTree(app.state)
+	tree.Rev = 1
+	if err := tree.Validate(); err != nil {
+		t.Fatalf("UITree.Validate failed with mixed queue output paths: %v", err)
+	}
+
+	for _, id := range []string{"q_reveal_rel", "q_reveal_long", "q_reveal_ctrl"} {
+		if findNode(tree.Root, id) != nil {
+			t.Fatalf("expected %s to be omitted for unsafe ShellPath", id)
+		}
+	}
+	for _, id := range []string{"q_reveal_unclean", "btn_reveal_last"} {
+		node := findNode(tree.Root, id)
+		if node == nil {
+			t.Fatalf("expected %s to render for cleanable absolute path", id)
+		}
+		props, err := pluginapi.DecodeProps[pluginapi.UIButtonProps](*node)
+		if err != nil {
+			t.Fatalf("DecodeProps(%s): %v", id, err)
+		}
+		if props.ShellAction != pluginapi.ShellActionReveal || props.ShellPath != cleanAbs {
+			t.Fatalf("%s got ShellAction=%q ShellPath=%q, want %q %q", id, props.ShellAction, props.ShellPath, pluginapi.ShellActionReveal, cleanAbs)
+		}
+	}
+
+	// Ensure btn_reveal_last is omitted (and tree validates) when last done output is invalid.
+	app.state.QueueItems = []queue.Item{
+		{ID: "only_long", Title: "Long", PresetName: "best_mp4", Status: queue.StatusDone, Outputs: []string{tooLongAbs}},
+	}
+	tree = RenderTree(app.state)
+	tree.Rev = 2
+	if err := tree.Validate(); err != nil {
+		t.Fatalf("UITree.Validate failed for overlong last output: %v", err)
+	}
+	if findNode(tree.Root, "btn_reveal_last") != nil {
+		t.Fatal("expected btn_reveal_last to be omitted for overlong path")
+	}
+}
+
+func TestExpandHomeAndHostExpandedDownloadDir(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err == nil && home != "" {
+		if got := expandHome(`~\Downloads`); got != filepath.Join(home, "Downloads") {
+			t.Fatalf("expandHome(`~\\Downloads`) = %q, want %q", got, filepath.Join(home, "Downloads"))
+		}
+		if got := expandHome("~/Videos"); got != filepath.Join(home, "Videos") {
+			t.Fatalf("expandHome(\"~/Videos\") = %q, want %q", got, filepath.Join(home, "Videos"))
+		}
+	}
+
+	dir := t.TempDir()
+	hostDownloads := filepath.Join(dir, "HostUser", "Downloads")
+	settingsFile := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsFile, []byte(`{"download_dir":"~/Downloads","storyboard_preview":"false"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app := NewApp(dir)
+	_, err = app.Open(context.Background(), pluginapi.UIOpenParams{
+		Viewport: pluginapi.UIViewport{Width: 1100, Height: 760},
+		Settings: map[string]string{
+			"settings_file": settingsFile,
+			"download_dir":  hostDownloads,
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = app.Close(context.Background()) }()
+
+	if app.state.OutputDir != hostDownloads {
+		t.Fatalf("OutputDir = %q, want host-expanded %q", app.state.OutputDir, hostDownloads)
+	}
+}
