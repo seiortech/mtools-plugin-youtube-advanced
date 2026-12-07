@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "tools": [
+    {
+      "id": "youtube_advanced",
+      "live": {
+        "initial_title": "YouTube Advanced Downloader",
+        "mode": "tree",
+        "full_bleed": true
+      },
+      "fields": [
+        {
+          "id": "url",
+          "kind": "text",
+          "label": "Video or Playlist URL",
+          "placeholder": "https://www.youtube.com/watch?v=...",
+          "default": ""
+        },
+        {
+          "id": "output_dir",
+          "kind": "directory",
+          "label": "Save Destination",
+          "required": false
+        }
+      ],
+      "actions": [
+        {
+          "id": "download",
+          "label": "Download",
+          "kind": "run",
+          "inputs": ["url", "output_dir"]
+        },
+        {
+          "id": "fetch_ytdlp",
+          "label": "Download yt-dlp",
+          "inputs": ["output_dir"]
+        },
+        {
+          "id": "fetch_ffmpeg",
+          "label": "Download ffmpeg",
+          "inputs": ["output_dir"]
+        },
+        {
+          "id": "update_ytdlp",
+          "label": "Update yt-dlp",
+          "inputs": []
+        }
+      ],
+      "helpers": [
+        {
+          "id": "yt-dlp",
+          "name": "yt-dlp",
+          "description": "Required command-line engine for downloading videos and metadata",
+          "install_url": "https://github.com/yt-dlp/yt-dlp",
+          "required": true
+        },
+        {
+          "id": "ffmpeg",
+          "name": "ffmpeg",
+          "description": "Required for merging streams, clipping, GIF export, HD frame snapshots, and non-YouTube previews",
+          "install_url": "https://ffmpeg.org/download.html",
+          "required": false
+        }
+      ],
+      "settings": [
+        {
+          "id": "binary_path",
+          "kind": "file",
+          "label": "yt-dlp executable path",
+          "description": "Custom yt-dlp path. Leave empty to use auto-downloaded binary.",
+          "placeholder": "/usr/local/bin/yt-dlp",
+          "default": "",
+          "action": {
+            "id": "fetch_ytdlp",
+            "label": "Download yt-dlp",
+            "description": "Download official standalone yt-dlp binary to plugin data directory."
+          }
+        },
+        {
+          "id": "ffmpeg_path",
+          "kind": "file",
+          "label": "ffmpeg executable path",
+          "description": "Custom ffmpeg path for merging streams, clipping, GIF export, and HD snapshots.",
+          "placeholder": "/usr/local/bin/ffmpeg",
+          "default": "",
+          "action": {
+            "id": "fetch_ffmpeg",
+            "label": "Download ffmpeg",
+            "description": "Download standalone ffmpeg binary to plugin data directory."
+          }
+        },
+        {
+          "id": "download_dir",
+          "kind": "directory",
+          "label": "Download folder",
+          "description": "Destination folder for finished media files and snapshots.",
+          "default": "~/Downloads",
+          "required": true
+        },
+        {
+          "id": "quality",
+          "kind": "select",
+          "label": "Preferred quality",
+          "description": "Target video resolution when stream is available.",
+          "default": "1080",
+          "options": [
+            { "label": "Best available", "value": "best" },
+            { "label": "4K (2160p)", "value": "2160" },
+            { "label": "1440p (2K)", "value": "1440" },
+            { "label": "1080p", "value": "1080" },
+            { "label": "720p", "value": "720" },
+            { "label": "Audio only (MP3)", "value": "audio" }
+          ]
+        },
+        {
+          "id": "embed_subtitles",
+          "kind": "toggle",
+          "label": "Embed subtitles",
+          "description": "Download and embed available subtitles into output container.",
+          "default": "false"
+        },
+        {
+          "id": "storyboard_preview",
+          "kind": "toggle",
+          "label": "Timeline storyboard & frame previews",
+          "description": "Fetch storyboard sprite sheets and frame thumbnails automatically on load. Turn off for instant metadata-only loading.",
+          "default": "true"
+        },
+        {
+          "id": "video_preview",
+          "kind": "select",
+          "label": "In-app video player",
+          "description": "Choose how videos play in the monitor stage (paused on cover until you press Play).",
+          "default": "stream",
+          "options": [
+            { "label": "Stream on load (instant)", "value": "stream" },
+            { "label": "Web embed (YouTube)", "value": "embed" },
+            { "label": "Click to load", "value": "manual" },
+            { "label": "Off (thumbnail only)", "value": "off" }
+          ]
+        }
+      ],
+      "history": {
+        "title": "Download History",
+        "empty_title": "No downloads yet",
+        "empty_subtitle": "Completed media and clips will appear here.",
+        "show_hide": false,
+        "default_width": 320
+      }
+    }
+  ]
+}
