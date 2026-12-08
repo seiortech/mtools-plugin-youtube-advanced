@@ -168,6 +168,34 @@ func renderAdvancedSection(s State, includePlaylistItems bool) pluginapi.UINode 
 				Disabled: !s.HasYTDLP || s.UpdatingYTDLP,
 			}),
 		},
+		pluginapi.UINode{
+			ID:   "engine_detect_row",
+			Kind: pluginapi.UINodeRow,
+			Props: mustProps(pluginapi.UIContainerProps{
+				Wrap: true,
+				Gap:  6,
+			}),
+			Children: []pluginapi.UINode{
+				{
+					ID:   "btn_detect_ytdlp_settings",
+					Kind: pluginapi.UINodeButton,
+					Props: mustProps(pluginapi.UIButtonProps{
+						Label:    nonEmptyStr(detectBtnLabel("Auto-Detect yt-dlp", s.DetectingTarget == "yt-dlp"), "Auto-Detect yt-dlp"),
+						Variant:  "secondary",
+						Disabled: s.DetectingTarget != "",
+					}),
+				},
+				{
+					ID:   "btn_detect_ffmpeg_settings",
+					Kind: pluginapi.UINodeButton,
+					Props: mustProps(pluginapi.UIButtonProps{
+						Label:    nonEmptyStr(detectBtnLabel("Auto-Detect FFmpeg", s.DetectingTarget == "ffmpeg"), "Auto-Detect FFmpeg"),
+						Variant:  "secondary",
+						Disabled: s.DetectingTarget != "",
+					}),
+				},
+			},
+		},
 	)
 	kids = append(kids, renderCmdDisclosure(s)...)
 
@@ -183,4 +211,11 @@ func renderAdvancedSection(s State, includePlaylistItems bool) pluginapi.UINode 
 		}),
 		Children: kids,
 	}
+}
+
+func detectBtnLabel(base string, scanning bool) string {
+	if scanning {
+		return "Scanning…"
+	}
+	return base
 }

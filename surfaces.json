@@ -139,14 +139,7 @@
             { "label": "Off (thumbnail only)", "value": "off" }
           ]
         }
-      ],
-      "history": {
-        "title": "Download History",
-        "empty_title": "No downloads yet",
-        "empty_subtitle": "Completed media and clips will appear here.",
-        "show_hide": false,
-        "default_width": 320
-      }
+      ]
     }
   ]
 }

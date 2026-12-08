@@ -94,6 +94,7 @@ type StreamProxy struct {
 	logger        *slog.Logger
 	ln            net.Listener
 	srv           *http.Server
+	baseCancel    context.CancelFunc
 	addr          string
 	token         string
 	rev           uint64
@@ -142,8 +143,11 @@ func (p *StreamProxy) ensureStartedLocked() error {
 	p.token = hex.EncodeToString(tok[:])
 	p.ln = ln
 	p.addr = ln.Addr().String()
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+	p.baseCancel = baseCancel
 	p.srv = &http.Server{
 		Handler:           http.HandlerFunc(p.serveHTTP),
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
@@ -239,24 +243,21 @@ func (p *StreamProxy) Close(ctx context.Context) error {
 	p.active = nil
 	p.activeEmbedID = ""
 	srv := p.srv
+	baseCancel := p.baseCancel
 	p.srv = nil
+	p.baseCancel = nil
 	p.ln = nil
 	log := p.logger
 	p.mu.Unlock()
 	p.closeEmbedSubsLocked()
+	if baseCancel != nil {
+		baseCancel()
+	}
 
 	if srv == nil {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	shutCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	err := srv.Shutdown(shutCtx)
-	if err != nil {
-		_ = srv.Close()
-	}
+	err := srv.Close()
 	log.Debug("stream proxy closed")
 	return err
 }

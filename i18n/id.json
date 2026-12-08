@@ -43,6 +43,20 @@
     "settings.video_preview.options.off": "Mati (thumbnail saja)",
     "history.title": "Riwayat Unduhan",
     "history.empty_title": "Belum ada unduhan",
-    "history.empty_subtitle": "Media dan klip yang selesai akan muncul di sini."
+    "history.empty_subtitle": "Media dan klip yang selesai akan muncul di sini.",
+    "live.history.tab": "Riwayat",
+    "live.history.title": "Riwayat Unduhan",
+    "live.history.empty_title": "Belum ada unduhan",
+    "live.history.empty_body": "Media, klip, dan snapshot yang selesai akan muncul di sini.",
+    "live.history.show": "Tampilkan",
+    "live.history.clear_all": "Hapus Semua",
+    "live.history.delete": "×",
+    "live.open_folder": "Buka Folder",
+    "live.detect.btn": "Deteksi Otomatis",
+    "live.detect.scanning": "Memindai…",
+    "live.detect.modal_title": "Pilih Biner",
+    "live.detect.modal_subtitle": "Ditemukan beberapa instalasi. Pilih biner yang akan digunakan.",
+    "live.detect.cancel": "Batal",
+    "live.detect.apply": "Gunakan Pilihan"
   }
 }

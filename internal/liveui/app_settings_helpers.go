@@ -3,6 +3,7 @@ package liveui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/engine"
+	"github.com/seiortech/mtools-sdk/bindiscover"
 	"github.com/seiortech/mtools-sdk/pluginapi"
+	"github.com/seiortech/mtools-sdk/settings"
 )
 
 func (a *App) applySettingsLocked(settings map[string]string, isOpen bool) {
@@ -94,9 +97,13 @@ func (a *App) reloadSettingsFromDiskLocked(force bool) bool {
 	if a.settingsFile != "" {
 		if info, err := os.Stat(a.settingsFile); err == nil {
 			if force || a.settingsModTime.IsZero() || !info.ModTime().Equal(a.settingsModTime) {
-				if data, rerr := os.ReadFile(a.settingsFile); rerr == nil {
+				if data, rerr := os.ReadFile(a.settingsFile); rerr != nil {
+					a.loggerLocked().Debug("failed to read settings.json", "err", pluginapi.RedactString(rerr.Error()))
+				} else {
 					var loaded map[string]any
-					if json.Unmarshal(data, &loaded) == nil {
+					if uerr := json.Unmarshal(data, &loaded); uerr != nil {
+						a.loggerLocked().Warn("failed to parse settings.json", "err", pluginapi.RedactString(uerr.Error()))
+					} else {
 						for k, v := range loaded {
 							switch tv := v.(type) {
 							case string:
@@ -119,9 +126,13 @@ func (a *App) reloadSettingsFromDiskLocked(force bool) bool {
 	if a.appSettingsFile != "" {
 		if info, err := os.Stat(a.appSettingsFile); err == nil {
 			if force || a.appSettingsModTime.IsZero() || !info.ModTime().Equal(a.appSettingsModTime) {
-				if data, rerr := os.ReadFile(a.appSettingsFile); rerr == nil {
+				if data, rerr := os.ReadFile(a.appSettingsFile); rerr != nil {
+					a.loggerLocked().Debug("failed to read app_settings_file", "err", pluginapi.RedactString(rerr.Error()))
+				} else {
 					var appLoaded map[string]any
-					if json.Unmarshal(data, &appLoaded) == nil {
+					if uerr := json.Unmarshal(data, &appLoaded); uerr != nil {
+						a.loggerLocked().Warn("failed to parse app_settings_file", "err", pluginapi.RedactString(uerr.Error()))
+					} else {
 						if lvl, ok := appLoaded[pluginapi.SettingLogLevel].(string); ok && strings.TrimSpace(lvl) != "" {
 							merged[pluginapi.SettingLogLevel] = strings.TrimSpace(lvl)
 						}
@@ -162,34 +173,174 @@ func (a *App) reloadSettingsFromDiskLocked(force bool) bool {
 func (a *App) refreshHelpersLocked() {
 	now := time.Now()
 	st := pluginapi.NewSharedTools(a.state.Settings)
+	sharedDir := ""
+	if a.session != nil {
+		sharedDir = a.session.SharedToolsDir()
+	}
+	if sharedDir == "" {
+		sharedDir = a.state.Settings[pluginapi.SettingSharedToolsDir]
+	}
 	if a.ytCache.checkedAt.IsZero() || now.Sub(a.ytCache.checkedAt) > binaryCacheTTL {
 		if p, ok := st.Resolve(a.state.Settings["binary_path"], pluginapi.SharedToolSpec{
-			FileName:     "yt-dlp",
-			IsExecutable: true,
-			CheckPATH:    true,
+			FileName:      "yt-dlp",
+			IsExecutable:  true,
+			CheckPATH:     true,
+			CheckSiblings: true,
 		}); ok {
 			a.ytCache = cachedBin{path: p, err: nil, checkedAt: now}
+		} else if p, err := engine.ResolveBinary(a.state.Settings["binary_path"], a.dataDir); err == nil {
+			a.ytCache = cachedBin{path: p, err: nil, checkedAt: now}
+		} else if cands := engine.DiscoverYTDLPWith(context.Background(), a.discoverer, a.state.Settings["binary_path"], sharedDir, a.dataDir, false); len(cands) > 0 {
+			a.ytCache = cachedBin{path: cands[0].Path, err: nil, checkedAt: now}
 		} else {
-			p, err := engine.ResolveBinary(a.state.Settings["binary_path"], a.dataDir)
-			a.ytCache = cachedBin{path: p, err: err, checkedAt: now}
+			a.ytCache = cachedBin{path: "", err: err, checkedAt: now}
 		}
 	}
 	if a.ffCache.checkedAt.IsZero() || now.Sub(a.ffCache.checkedAt) > binaryCacheTTL {
 		if p, ok := st.Resolve(a.state.Settings["ffmpeg_path"], pluginapi.SharedToolSpec{
-			FileName:     "ffmpeg",
-			IsExecutable: true,
-			CheckPATH:    true,
+			FileName:      "ffmpeg",
+			IsExecutable:  true,
+			CheckPATH:     true,
+			CheckSiblings: true,
 		}); ok {
 			a.ffCache = cachedBin{path: p, err: nil, checkedAt: now}
+		} else if p, err := engine.ResolveFFmpeg(a.state.Settings["ffmpeg_path"], a.dataDir); err == nil {
+			a.ffCache = cachedBin{path: p, err: nil, checkedAt: now}
+		} else if cands := engine.DiscoverFFmpegWith(context.Background(), a.discoverer, a.state.Settings["ffmpeg_path"], sharedDir, a.dataDir, false); len(cands) > 0 {
+			a.ffCache = cachedBin{path: cands[0].Path, err: nil, checkedAt: now}
 		} else {
-			p, err := engine.ResolveFFmpeg(a.state.Settings["ffmpeg_path"], a.dataDir)
-			a.ffCache = cachedBin{path: p, err: err, checkedAt: now}
+			a.ffCache = cachedBin{path: "", err: err, checkedAt: now}
 		}
 	}
 	a.state.HasYTDLP = a.ytCache.err == nil
 	a.state.YTDLPPath = a.ytCache.path
 	a.state.HasFFmpeg = a.ffCache.err == nil
 	a.state.FFmpegPath = a.ffCache.path
+}
+
+func (a *App) startBinaryDetectLocked(parentCtx context.Context, target string) {
+	if a.closed || a.state.DetectingTarget != "" {
+		return
+	}
+	if a.detectCancel != nil {
+		a.detectCancel()
+	}
+	timeout := a.detectTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	dctx, cancel := context.WithTimeout(parentCtx, timeout)
+	a.detectCancel = cancel
+	a.state.DetectingTarget = target
+	a.state.ErrorMsg = ""
+	a.state.StatusMsg = ""
+
+	cfgKey := "binary_path"
+	if target == "ffmpeg" {
+		cfgKey = "ffmpeg_path"
+	}
+	cfgPath := a.state.Settings[cfgKey]
+	sharedDir := a.state.Settings[pluginapi.SettingSharedToolsDir]
+	if a.session != nil && a.session.SharedToolsDir() != "" {
+		sharedDir = a.session.SharedToolsDir()
+	}
+	dataDir := a.dataDir
+	disc := a.discoverer
+	log := a.loggerLocked()
+
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		defer cancel()
+
+		var cands []bindiscover.Candidate
+		if target == "ffmpeg" {
+			cands = engine.DiscoverFFmpegWith(dctx, disc, cfgPath, sharedDir, dataDir, true)
+		} else {
+			cands = engine.DiscoverYTDLPWith(dctx, disc, cfgPath, sharedDir, dataDir, true)
+		}
+
+		a.mu.Lock()
+		if a.closed {
+			a.mu.Unlock()
+			return
+		}
+		a.state.DetectingTarget = ""
+		switch len(cands) {
+		case 0:
+			if errors.Is(dctx.Err(), context.DeadlineExceeded) {
+				a.state.ErrorMsg = fmt.Sprintf("Auto-detect %s timed out. Try downloading or setting a custom path in Tool Settings.", target)
+			} else {
+				a.state.ErrorMsg = fmt.Sprintf("No %s installation found. Click Download to install automatically, or set a custom path in Tool Settings.", target)
+			}
+			a.state.DetectModalTarget = ""
+			a.state.DetectModalOpen = false
+			a.state.DetectCandidates = nil
+			a.state.DetectSelectedIdx = 0
+		case 1:
+			a.applyDetectedBinaryLocked(target, cands[0])
+		default:
+			a.state.DetectModalTarget = target
+			a.state.DetectCandidates = cands
+			a.state.DetectSelectedIdx = 0
+			a.state.DetectModalOpen = true
+		}
+		tree := RenderTree(a.state)
+		a.mu.Unlock()
+		log.Info("binary auto-detect complete", "target", target, "candidates", len(cands))
+		a.renderTree(tree, true)
+	}()
+}
+
+func (a *App) applyDetectedBinaryLocked(target string, cand bindiscover.Candidate) {
+	chosenPath := filepath.Clean(strings.TrimSpace(cand.Path))
+	if chosenPath == "" {
+		return
+	}
+	if a.state.Settings == nil {
+		a.state.Settings = make(map[string]string)
+	}
+	settingKey := "binary_path"
+	if target == "ffmpeg" {
+		settingKey = "ffmpeg_path"
+		a.state.FFmpegVersion = cand.Version
+		a.ffCache = cachedBin{}
+	} else {
+		a.state.YTDLPVersion = cand.Version
+		a.ytCache = cachedBin{}
+	}
+	a.state.Settings[settingKey] = chosenPath
+
+	var saveWarn string
+	if a.settingsFile != "" {
+		if err := os.MkdirAll(filepath.Dir(a.settingsFile), 0o700); err != nil {
+			saveWarn = "Applied for this session, but saving settings.json failed."
+			a.loggerLocked().Warn("failed to create settings dir", "err", pluginapi.RedactString(err.Error()))
+		} else if store, err := settings.NewJSONSettingsStore(a.settingsFile, nil); err != nil {
+			saveWarn = "Applied for this session, but saving settings.json failed."
+			a.loggerLocked().Warn("failed to open settings store", "err", pluginapi.RedactString(err.Error()))
+		} else {
+			store.Set(settingKey, chosenPath)
+			if err := store.Save(); err != nil {
+				saveWarn = "Applied for this session, but saving settings.json failed."
+				a.loggerLocked().Warn("failed to save settings.json", "err", pluginapi.RedactString(err.Error()))
+			} else if info, serr := os.Stat(a.settingsFile); serr == nil {
+				a.settingsModTime = info.ModTime()
+			}
+		}
+	}
+
+	a.refreshHelpersLocked()
+	if saveWarn != "" {
+		a.state.ErrorMsg = saveWarn
+	} else {
+		a.state.ErrorMsg = ""
+		label := target
+		if cand.Version != "" {
+			label = fmt.Sprintf("%s %s", target, cand.Version)
+		}
+		a.state.StatusMsg = fmt.Sprintf("Selected %s (%s)", label, cand.Source.Label())
+	}
 }
 
 func (a *App) startHelperDownloadLocked(which string) {

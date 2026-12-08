@@ -12,6 +12,7 @@ import (
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/engine"
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/preview"
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/queue"
+	"github.com/seiortech/mtools-sdk/job"
 	"github.com/seiortech/mtools-sdk/pluginapi"
 )
 
@@ -101,11 +102,24 @@ func (a *App) saveHDFrameAsync(sec float64, side string) {
 		err := preview.SaveHDFrame(baseCtx, ffBin, streamURL, sec, outPath)
 		a.mu.Lock()
 		if err != nil {
-			a.state.ErrorMsg = "HD Snapshot failed: " + err.Error()
+			a.state.ErrorMsg = "HD Snapshot failed: " + pluginapi.RedactString(err.Error())
 			a.state.StatusMsg = ""
 		} else {
 			a.state.ErrorMsg = ""
+			a.state.LastSnapshotPath = outPath
 			a.state.StatusMsg = "Saved HD snapshot: " + filepath.Base(outPath)
+			a.recordHistoryEntryLocked(job.HistoryEntry{
+				ID:          a.nextHistoryIDLocked(),
+				Operation:   "snapshot",
+				Title:       filepath.Base(outPath),
+				Summary:     fmt.Sprintf("HD snapshot (%s)", side),
+				OutputFile:  outPath,
+				OutputDir:   filepath.Dir(outPath),
+				Outputs:     []string{outPath},
+				FileCount:   1,
+				Status:      "done",
+				CompletedAt: time.Now().UTC(),
+			})
 		}
 		t := RenderTree(a.state)
 		a.mu.Unlock()
@@ -303,7 +317,9 @@ func (a *App) startQueue() {
 			var txtOuts []string
 			for _, src := range subFiles {
 				dst := strings.TrimSuffix(src, filepath.Ext(src)) + ".txt"
-				if cerr := engine.CleanTranscript(src, dst); cerr == nil {
+				if cerr := engine.CleanTranscript(src, dst); cerr != nil {
+					a.loggerLocked().Warn("clean transcript failed", "file", filepath.Base(src), "err", pluginapi.RedactString(cerr.Error()))
+				} else {
 					txtOuts = append(txtOuts, dst)
 				}
 			}
@@ -312,8 +328,140 @@ func (a *App) startQueue() {
 				res.Summary = fmt.Sprintf("Saved %d transcript(s)", len(txtOuts))
 			}
 		}
+		a.recordQueueSuccess(item, res)
 		return res, nil
 	})
+}
+
+func (a *App) initHistoryForDirLocked(dataDir string) {
+	if a.history != nil && a.historyPath == "" {
+		return
+	}
+	dir := strings.TrimSpace(dataDir)
+	if dir == "" {
+		return
+	}
+	hp := filepath.Join(filepath.Clean(dir), "history.json")
+	if a.history == nil || a.historyPath != hp {
+		a.historyPath = hp
+		a.history = job.NewHistoryStore[job.HistoryEntry](hp)
+	}
+}
+
+func (a *App) loadHistoryLocked() []job.HistoryEntry {
+	if a.history == nil {
+		return nil
+	}
+	return a.history.All()
+}
+
+func (a *App) nextHistoryIDLocked() string {
+	a.historySeq++
+	return fmt.Sprintf("ytadv-%d-%d", time.Now().UnixNano(), a.historySeq)
+}
+
+func (a *App) recordHistoryEntryLocked(entry job.HistoryEntry) {
+	if a.history == nil {
+		return
+	}
+	if err := a.history.Add(entry); err != nil {
+		a.loggerLocked().Warn("failed to record history", "err", pluginapi.RedactString(err.Error()))
+	}
+	a.state.History = a.history.All()
+}
+
+func (a *App) recordQueueSuccess(item queue.Item, res pluginapi.RunResult) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed || a.history == nil {
+		return
+	}
+	outputs := append([]string(nil), res.Outputs...)
+	outFile := ""
+	if len(outputs) > 0 {
+		outFile = outputs[0]
+	}
+	outDir := item.Options.OutputDir
+	if outFile != "" {
+		outDir = filepath.Dir(outFile)
+	}
+	title := strings.TrimSpace(item.Title)
+	if title == "" && outFile != "" {
+		title = filepath.Base(outFile)
+	}
+	if strings.Contains(title, "://") {
+		title = pluginapi.RedactURL(title)
+	} else {
+		title = pluginapi.RedactString(title)
+	}
+	if title == "" {
+		title = "Download"
+	}
+	summary := pluginapi.RedactString(strings.TrimSpace(res.Summary))
+	if summary == "" {
+		summary = pluginapi.RedactString(strings.TrimSpace(item.PresetName))
+	}
+	op := "download"
+	if item.Options.OutputFormat == "gif" {
+		op = "gif"
+	} else if item.Options.TranscriptOnly {
+		op = "transcript"
+	}
+	a.recordHistoryEntryLocked(job.HistoryEntry{
+		ID:          a.nextHistoryIDLocked(),
+		Operation:   op,
+		Title:       title,
+		Summary:     summary,
+		OutputFile:  outFile,
+		OutputDir:   outDir,
+		Outputs:     outputs,
+		FileCount:   len(outputs),
+		Status:      "done",
+		CompletedAt: time.Now().UTC(),
+	})
+}
+
+func resolveHistoryEntryID(entries []job.HistoryEntry, targetSafeID string) string {
+	used := make(map[string]int, len(entries))
+	for i, e := range entries {
+		if i >= 50 {
+			break
+		}
+		base := sanitizeHistorySeg(e.ID, fmt.Sprintf("item_%d", i+1))
+		used[base]++
+		safeID := base
+		if used[base] > 1 {
+			safeID = fmt.Sprintf("%s_%d", base, used[base])
+			if len(safeID) > 32 {
+				safeID = safeID[:32]
+			}
+		}
+		if safeID == targetSafeID {
+			return e.ID
+		}
+	}
+	return ""
+}
+
+func sanitizeHistorySeg(raw, fallback string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-' {
+			b.WriteRune(r)
+			if b.Len() >= 32 {
+				break
+			}
+		} else {
+			b.WriteByte('_')
+			if b.Len() >= 32 {
+				break
+			}
+		}
+	}
+	if b.Len() == 0 {
+		return fallback
+	}
+	return b.String()
 }
 
 func snapshotSubtitleMtimes(dir string) map[string]time.Time {

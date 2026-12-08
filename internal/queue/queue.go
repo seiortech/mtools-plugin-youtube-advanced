@@ -93,7 +93,7 @@ func (m *Manager) Add(title, urlStr, presetName, label string, opts engine.Comma
 	})
 	cb := m.onChange
 	m.mu.Unlock()
-	m.log().Info("queue item added", "job_id", id, "title", title, "preset", presetName)
+	m.log().Info("queue item added", "job_id", id, "title", redactTitleForLog(title), "preset", presetName)
 	if cb != nil {
 		cb(true)
 	}
@@ -327,12 +327,19 @@ func (m *Manager) claimNext() (Item, bool) {
 	cb := m.onChange
 	m.mu.Unlock()
 	if ok {
-		m.log().Info("queue item claimed", "job_id", claimed.ID, "title", claimed.Title)
+		m.log().Info("queue item claimed", "job_id", claimed.ID, "title", redactTitleForLog(claimed.Title))
 		if cb != nil {
 			cb(true)
 		}
 	}
 	return claimed, ok
+}
+
+func redactTitleForLog(title string) string {
+	if strings.Contains(title, "://") {
+		return pluginapi.RedactURL(title)
+	}
+	return pluginapi.RedactString(title)
 }
 
 func (m *Manager) updateProgress(id string, pct float64, msg string) {

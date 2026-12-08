@@ -12,6 +12,8 @@ import (
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/engine"
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/preview"
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/queue"
+	"github.com/seiortech/mtools-sdk/bindiscover"
+	"github.com/seiortech/mtools-sdk/job"
 	"github.com/seiortech/mtools-sdk/pluginapi"
 )
 
@@ -51,7 +53,16 @@ type State struct {
 	HasFFmpeg         bool
 	YTDLPPath         string
 	FFmpegPath        string
+	YTDLPVersion      string
+	FFmpegVersion     string
+	DetectingTarget   string
+	DetectModalOpen   bool
+	DetectModalTarget string
+	DetectCandidates  []bindiscover.Candidate
+	DetectSelectedIdx int
 	OutputDir         string
+	LastSnapshotPath  string
+	History           []job.HistoryEntry
 	StoryboardPreview bool
 	VideoPreviewMode  string // "stream", "manual", "off"
 	YTDLPDownloading  bool
@@ -215,22 +226,29 @@ type App struct {
 	ytdlCancel         context.CancelFunc
 	ffdlCancel         context.CancelFunc
 	updateCancel       context.CancelFunc
+	detectCancel       context.CancelFunc
 	lastRender         time.Time
 	embedGuardUntil    time.Time
 	lastEmbedRenderPos float64
 
-	sbCache     *preview.StoryboardCache
-	streamProxy *preview.StreamProxy
-	queueMgr    *queue.Manager
-	metaCache   map[string]cachedMeta
-	ytCache     cachedBin
-	ffCache     cachedBin
+	sbCache       *preview.StoryboardCache
+	streamProxy   *preview.StreamProxy
+	queueMgr      *queue.Manager
+	metaCache     map[string]cachedMeta
+	ytCache       cachedBin
+	ffCache       cachedBin
+	history       job.HistoryRepository[job.HistoryEntry]
+	historyPath   string
+	historySeq    uint64
+	discoverer    bindiscover.Discoverer
+	detectTimeout time.Duration
 }
 
 func NewApp(dataDir string) *App {
 	a := &App{
-		dataDir:     dataDir,
-		sbCache:     preview.NewStoryboardCache(),
+		dataDir:       dataDir,
+		detectTimeout: 10 * time.Second,
+		sbCache:       preview.NewStoryboardCache(),
 		streamProxy: preview.NewStreamProxy(nil),
 		metaCache:   make(map[string]cachedMeta),
 		state: State{
@@ -264,7 +282,30 @@ func NewApp(dataDir string) *App {
 	if a.streamProxy != nil {
 		a.streamProxy.SetEmbedStateHandler(a.handleEmbedState)
 	}
+	a.initHistoryForDirLocked(dataDir)
 	return a
+}
+
+// SetHistoryRepository overrides the history repository (intended for tests).
+func (a *App) SetHistoryRepository(repo job.HistoryRepository[job.HistoryEntry]) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.history = repo
+	a.historyPath = ""
+}
+
+// SetDiscoverer overrides binary discovery (intended for tests).
+func (a *App) SetDiscoverer(d bindiscover.Discoverer) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.discoverer = d
+}
+
+// SetDetectTimeout overrides the binary detection timeout (intended for tests).
+func (a *App) SetDetectTimeout(d time.Duration) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.detectTimeout = d
 }
 
 func (a *App) loggerLocked() *slog.Logger {
@@ -305,6 +346,9 @@ func (a *App) Open(ctx context.Context, params pluginapi.UIOpenParams, session *
 	if params.Viewport.Height > 0 {
 		a.state.ViewportH = params.Viewport.Height
 	}
+	if dd := strings.TrimSpace(params.Settings[pluginapi.SettingPluginDataDir]); dd != "" {
+		a.dataDir = filepath.Clean(dd)
+	}
 	if sf := strings.TrimSpace(params.Settings["settings_file"]); sf != "" {
 		a.settingsFile = sf
 	} else if a.dataDir != "" {
@@ -313,9 +357,14 @@ func (a *App) Open(ctx context.Context, params pluginapi.UIOpenParams, session *
 	if asf := strings.TrimSpace(params.Settings["app_settings_file"]); asf != "" {
 		a.appSettingsFile = asf
 	}
+	if lvl := strings.TrimSpace(params.Settings[pluginapi.SettingLogLevel]); lvl != "" && session != nil {
+		session.SetLogLevel(lvl)
+	}
+	a.initHistoryForDirLocked(a.dataDir)
 	a.applySettingsLocked(params.Settings, true)
 	a.reloadSettingsFromDiskLocked(true)
 	a.refreshHelpersLocked()
+	a.state.History = a.loadHistoryLocked()
 	log := a.loggerLocked()
 	vw, vh := a.state.ViewportW, a.state.ViewportH
 	tree := RenderTree(a.state)
@@ -339,6 +388,7 @@ func (a *App) Close(ctx context.Context) error {
 			&a.ytdlCancel,
 			&a.ffdlCancel,
 			&a.updateCancel,
+			&a.detectCancel,
 		} {
 			if *cancelFn != nil {
 				(*cancelFn)()

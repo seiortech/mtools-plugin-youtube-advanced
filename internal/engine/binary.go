@@ -13,8 +13,49 @@ import (
 	"strings"
 	"time"
 
+	"github.com/seiortech/mtools-sdk/bindiscover"
 	"github.com/seiortech/mtools-sdk/pluginapi"
 )
+
+// DiscoverYTDLP discovers yt-dlp installations across configured path, shared tools, plugin data, and OS package managers.
+func DiscoverYTDLP(ctx context.Context, configuredPath, sharedToolsDir, dataDir string, probeVersion bool) []bindiscover.Candidate {
+	return DiscoverYTDLPWith(ctx, nil, configuredPath, sharedToolsDir, dataDir, probeVersion)
+}
+
+// DiscoverYTDLPWith runs yt-dlp discovery using the supplied Discoverer (or bindiscover.Default() when nil).
+func DiscoverYTDLPWith(ctx context.Context, d bindiscover.Discoverer, configuredPath, sharedToolsDir, dataDir string, probeVersion bool) []bindiscover.Candidate {
+	if d == nil {
+		d = bindiscover.Default()
+	}
+	return d.Discover(ctx, bindiscover.Spec{
+		Names:          []string{"yt-dlp"},
+		ConfiguredPath: strings.TrimSpace(configuredPath),
+		SharedToolsDir: strings.TrimSpace(sharedToolsDir),
+		PluginDataDir:  strings.TrimSpace(dataDir),
+		VersionArgs:    []string{"--version"},
+		ProbeVersion:   probeVersion,
+	})
+}
+
+// DiscoverFFmpeg discovers ffmpeg installations across configured path, shared tools, plugin data, and OS package managers.
+func DiscoverFFmpeg(ctx context.Context, configuredPath, sharedToolsDir, dataDir string, probeVersion bool) []bindiscover.Candidate {
+	return DiscoverFFmpegWith(ctx, nil, configuredPath, sharedToolsDir, dataDir, probeVersion)
+}
+
+// DiscoverFFmpegWith runs ffmpeg discovery using the supplied Discoverer (or bindiscover.Default() when nil).
+func DiscoverFFmpegWith(ctx context.Context, d bindiscover.Discoverer, configuredPath, sharedToolsDir, dataDir string, probeVersion bool) []bindiscover.Candidate {
+	if d == nil {
+		d = bindiscover.Default()
+	}
+	return d.Discover(ctx, bindiscover.Spec{
+		Names:          []string{"ffmpeg"},
+		ConfiguredPath: strings.TrimSpace(configuredPath),
+		SharedToolsDir: strings.TrimSpace(sharedToolsDir),
+		PluginDataDir:  strings.TrimSpace(dataDir),
+		VersionArgs:    []string{"-version"},
+		ProbeVersion:   probeVersion,
+	})
+}
 
 // ResolveBinary finds yt-dlp from custom path, plugin data dir, or system PATH.
 func ResolveBinary(customPath, dataDir string) (string, error) {
@@ -358,7 +399,7 @@ func extractSingleBinaryFromZip(ctx context.Context, zipPath, targetName, destPa
 			continue
 		}
 		if f.Mode()&os.ModeSymlink != 0 {
-			log.Error("rejected symlink in downloaded archive", "entry", f.Name)
+			log.Error("rejected symlink in downloaded archive", "entry", pluginapi.RedactString(f.Name))
 			return fmt.Errorf("refusing symlink entry %q in archive", f.Name)
 		}
 		rc, err := f.Open()

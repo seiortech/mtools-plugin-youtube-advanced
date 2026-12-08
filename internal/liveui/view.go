@@ -15,22 +15,29 @@ func RenderTree(s State) pluginapi.UITree {
 	// 1. Top Studio Bar
 	rootChildren = append(rootChildren, renderTopBar(s))
 
-	// 2. Helper Need Banners (async in-plugin downloads with inline progress & Cancel)
+	// 2. Helper Need Banners (async in-plugin downloads + Auto-Detect)
 	if !s.HasYTDLP || s.YTDLPDownloading {
 		rootChildren = append(rootChildren, renderNeedBanner(
 			"need_ytdlp",
 			"yt-dlp engine is not installed yet.",
 			"Download yt-dlp",
+			"btn_detect_ytdlp",
+			s.DetectingTarget == "yt-dlp",
+			s.DetectingTarget != "",
 			s.YTDLPDownloading,
 			s.YTDLPDownloadPct,
 			s.YTDLPDownloadMsg,
 			"btn_cancel_ytdlp_dl",
 		))
-	} else if !s.HasFFmpeg || s.FFmpegDownloading {
+	}
+	if !s.HasFFmpeg || s.FFmpegDownloading {
 		rootChildren = append(rootChildren, renderNeedBanner(
 			"need_ffmpeg",
 			"FFmpeg not found — needed for merging HD streams, clipping, GIFs, and HD snapshots.",
 			"Download FFmpeg",
+			"btn_detect_ffmpeg",
+			s.DetectingTarget == "ffmpeg",
+			s.DetectingTarget != "",
 			s.FFmpegDownloading,
 			s.FFmpegDownloadPct,
 			s.FFmpegDownloadMsg,
@@ -88,9 +95,11 @@ func RenderTree(s State) pluginapi.UITree {
 		rootChildren = append(rootChildren, renderTimelineDeck(s))
 	}
 
-	// 5. Overlays (workspace-scoped blocking load modal or fullscreen video monitor)
+	// 5. Overlays (workspace-scoped blocking load modal, binary picker, or fullscreen video monitor)
 	if s.PreviewLoading {
 		rootChildren = append(rootChildren, renderLoadingModal(s))
+	} else if s.DetectModalOpen && len(s.DetectCandidates) > 0 {
+		rootChildren = append(rootChildren, renderDetectBinaryDialog(s))
 	} else if s.FullscreenOpen && hasPlayableVideo(s) {
 		rootChildren = append(rootChildren, renderFullscreenDialog(s))
 	}
@@ -414,7 +423,7 @@ func renderLoadingModal(s State) pluginapi.UINode {
 	}
 }
 
-func renderNeedBanner(id, msg, btnLabel string, downloading bool, pct float64, dlMsg, cancelID string) pluginapi.UINode {
+func renderNeedBanner(id, msg, btnLabel, detectBtnID string, detectingThis, detectingAny, downloading bool, pct float64, dlMsg, cancelID string) pluginapi.UINode {
 	var children []pluginapi.UINode
 	if downloading {
 		if pct < 0 {
@@ -442,6 +451,10 @@ func renderNeedBanner(id, msg, btnLabel string, downloading bool, pct float64, d
 			},
 		}
 	} else {
+		detectLabel := "Auto-Detect"
+		if detectingThis {
+			detectLabel = "Scanning…"
+		}
 		children = []pluginapi.UINode{
 			{
 				ID:   id + "_txt",
@@ -450,6 +463,15 @@ func renderNeedBanner(id, msg, btnLabel string, downloading bool, pct float64, d
 					Text:    msg,
 					Variant: "body",
 					Grow:    true,
+				}),
+			},
+			{
+				ID:   detectBtnID,
+				Kind: pluginapi.UINodeButton,
+				Props: mustProps(pluginapi.UIButtonProps{
+					Label:    detectLabel,
+					Variant:  "secondary",
+					Disabled: detectingAny,
 				}),
 			},
 			{
@@ -559,4 +581,40 @@ func nonEmptyStr(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+func renderDetectBinaryDialog(s State) pluginapi.UINode {
+	targetName := "yt-dlp"
+	if s.DetectModalTarget == "ffmpeg" {
+		targetName = "FFmpeg"
+	}
+	opts := make([]pluginapi.BinaryPickerOption, 0, len(s.DetectCandidates))
+	for _, cand := range s.DetectCandidates {
+		src := cand.Source.Label()
+		lbl := targetName + " — " + src
+		if cand.Version != "" {
+			lbl = fmt.Sprintf("%s %s — %s", targetName, cand.Version, src)
+		}
+		opts = append(opts, pluginapi.BinaryPickerOption{
+			Label:   lbl,
+			Path:    cand.Path,
+			Source:  src,
+			Version: cand.Version,
+		})
+	}
+	return pluginapi.BuildBinaryPickerDialog(pluginapi.BinaryPickerDialogProps{
+		DialogID:    "detect_binary_dialog",
+		SelectID:    "detect_binary_select",
+		CancelID:    "btn_detect_cancel",
+		ApplyID:     "btn_detect_apply",
+		Title:       fmt.Sprintf("Select %s Binary", targetName),
+		Subtitle:    "Found multiple installations. Choose which binary to use.",
+		SelectLabel: "Detected Installations",
+		PathLabel:   "Full Path",
+		CancelLabel: "Cancel",
+		ApplyLabel:  "Use Selected",
+		Open:        s.DetectModalOpen,
+		SelectedIdx: s.DetectSelectedIdx,
+		Options:     opts,
+	})
 }

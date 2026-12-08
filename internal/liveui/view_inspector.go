@@ -62,7 +62,7 @@ func renderInspectorSidebar(s State) pluginapi.UINode {
 	}
 
 	activeTab := s.ActiveTab
-	if activeTab != "queue" {
+	if activeTab != "queue" && activeTab != "history" {
 		activeTab = "inspector"
 	}
 
@@ -75,6 +75,7 @@ func renderInspectorSidebar(s State) pluginapi.UINode {
 			Tabs: []pluginapi.SurfaceOption{
 				{Label: "Download", Value: "inspector"},
 				{Label: fmt.Sprintf("Queue (%d)", len(s.QueueItems)), Value: "queue"},
+				{Label: fmt.Sprintf("History (%d)", len(s.History)), Value: "history"},
 			},
 		}),
 	}
@@ -90,9 +91,12 @@ func renderInspectorSidebar(s State) pluginapi.UINode {
 		scrollChildren = append(scrollChildren, statusBox("status_banner", "accent", s.StatusMsg))
 	}
 
-	if activeTab == "queue" {
+	switch activeTab {
+	case "queue":
 		scrollChildren = append(scrollChildren, renderQueuePanel(s))
-	} else {
+	case "history":
+		scrollChildren = append(scrollChildren, renderHistoryPanel(s))
+	default:
 		scrollChildren = append(scrollChildren, renderInspectorPanel(s))
 	}
 
@@ -544,13 +548,37 @@ func renderSidebarFooter(s State) pluginapi.UINode {
 		})
 	}
 
+	dirRowKids := []pluginapi.UINode{
+		{
+			ID:   "output_dir_picker",
+			Kind: pluginapi.UINodeDirPicker,
+			Props: mustProps(pluginapi.UIDirPickerProps{
+				Label: "Output Folder",
+				Value: s.OutputDir,
+			}),
+		},
+	}
+	if safeDir, ok := pluginapi.SafeShellPath(s.OutputDir); ok {
+		dirRowKids = append(dirRowKids, pluginapi.UINode{
+			ID:   "btn_open_out_dir",
+			Kind: pluginapi.UINodeButton,
+			Props: mustProps(pluginapi.UIButtonProps{
+				Label:       "Open Folder",
+				Variant:     "secondary",
+				Height:      32,
+				ShellAction: pluginapi.ShellActionOpenFolder,
+				ShellPath:   safeDir,
+			}),
+		})
+	}
 	kids = append(kids, pluginapi.UINode{
-		ID:   "output_dir_picker",
-		Kind: pluginapi.UINodeDirPicker,
-		Props: mustProps(pluginapi.UIDirPickerProps{
-			Label: "Output Folder",
-			Value: s.OutputDir,
+		ID:   "output_dir_row",
+		Kind: pluginapi.UINodeRow,
+		Props: mustProps(pluginapi.UIContainerProps{
+			Gap:   8,
+			Align: "end",
 		}),
+		Children: dirRowKids,
 	})
 
 	var actionBtns []pluginapi.UINode
@@ -586,7 +614,7 @@ func renderSidebarFooter(s State) pluginapi.UINode {
 			Disabled: !canExport,
 		}),
 	})
-	if lastOut, ok := pluginapi.SafeShellPath(lastCompletedOutput(s.QueueItems)); ok {
+	if lastOut, ok := pluginapi.SafeShellPath(lastRevealOutput(s)); ok {
 		actionBtns = append(actionBtns, pluginapi.UINode{
 			ID:   "btn_reveal_last",
 			Kind: pluginapi.UINodeButton,
@@ -631,4 +659,53 @@ func lastCompletedOutput(items []queue.Item) string {
 		}
 	}
 	return ""
+}
+
+func lastRevealOutput(s State) string {
+	if p := lastCompletedOutput(s.QueueItems); p != "" {
+		return p
+	}
+	if s.LastSnapshotPath != "" {
+		return s.LastSnapshotPath
+	}
+	for _, h := range s.History {
+		if h.OutputFile != "" {
+			return h.OutputFile
+		}
+		if len(h.Outputs) > 0 && h.Outputs[0] != "" {
+			return h.Outputs[0]
+		}
+	}
+	return ""
+}
+
+func renderHistoryPanel(s State) pluginapi.UINode {
+	items := make([]pluginapi.UIHistoryItem, 0, len(s.History))
+	for _, e := range s.History {
+		revealPath := e.OutputFile
+		if revealPath == "" && len(e.Outputs) > 0 {
+			revealPath = e.Outputs[0]
+		}
+		if revealPath == "" {
+			revealPath = e.OutputDir
+		}
+		items = append(items, pluginapi.UIHistoryItem{
+			ID:         e.ID,
+			Title:      e.Title,
+			Subtitle:   e.Summary,
+			Timestamp:  e.CompletedAt.Local().Format("2006-01-02 15:04"),
+			RevealPath: revealPath,
+			CanDelete:  true,
+		})
+	}
+	return pluginapi.BuildHistorySection(pluginapi.UIHistorySectionProps{
+		IDPrefix:    "hist",
+		Title:       "Download History",
+		EmptyTitle:  "No downloads yet",
+		EmptyBody:   "Completed media, clips, and snapshots will appear here.",
+		ShowLabel:   "Show",
+		ClearLabel:  "Clear All",
+		DeleteLabel: "×",
+		Items:       items,
+	})
 }

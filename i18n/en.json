@@ -43,6 +43,20 @@
     "settings.video_preview.options.off": "Off (thumbnail only)",
     "history.title": "Download History",
     "history.empty_title": "No downloads yet",
-    "history.empty_subtitle": "Completed media and clips will appear here."
+    "history.empty_subtitle": "Completed media and clips will appear here.",
+    "live.history.tab": "History",
+    "live.history.title": "Download History",
+    "live.history.empty_title": "No downloads yet",
+    "live.history.empty_body": "Completed media, clips, and snapshots will appear here.",
+    "live.history.show": "Show",
+    "live.history.clear_all": "Clear All",
+    "live.history.delete": "×",
+    "live.open_folder": "Open Folder",
+    "live.detect.btn": "Auto-Detect",
+    "live.detect.scanning": "Scanning…",
+    "live.detect.modal_title": "Select Binary",
+    "live.detect.modal_subtitle": "Found multiple installations. Choose which binary to use.",
+    "live.detect.cancel": "Cancel",
+    "live.detect.apply": "Use Selected"
   }
 }

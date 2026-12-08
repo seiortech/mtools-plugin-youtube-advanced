@@ -30,6 +30,9 @@ func (a *App) Event(ctx context.Context, ev pluginapi.UIEvent, session *pluginap
 	case "main_tabs":
 		if ev.Kind == pluginapi.UIEventSelect && ev.Value != "" {
 			s.ActiveTab = ev.Value
+			if ev.Value == "history" {
+				s.History = a.loadHistoryLocked()
+			}
 		}
 
 	case "root":
@@ -498,6 +501,50 @@ func (a *App) Event(ctx context.Context, ev pluginapi.UIEvent, session *pluginap
 	case "btn_update_ytdlp":
 		a.startUpdateYTDLPLocked()
 
+	case "btn_detect_ytdlp", "btn_detect_ytdlp_settings":
+		a.startBinaryDetectLocked(ctx, "yt-dlp")
+	case "btn_detect_ffmpeg", "btn_detect_ffmpeg_settings":
+		a.startBinaryDetectLocked(ctx, "ffmpeg")
+	case "detect_binary_select":
+		if ev.Kind == pluginapi.UIEventSelect {
+			if idx, err := strconv.Atoi(strings.TrimSpace(ev.Value)); err == nil && idx >= 0 && idx < len(s.DetectCandidates) {
+				s.DetectSelectedIdx = idx
+			}
+		}
+	case "btn_detect_apply":
+		if s.DetectModalOpen && len(s.DetectCandidates) > 0 {
+			idx := s.DetectSelectedIdx
+			if idx < 0 || idx >= len(s.DetectCandidates) {
+				idx = 0
+			}
+			chosen := s.DetectCandidates[idx]
+			target := s.DetectModalTarget
+			if target == "" {
+				target = "yt-dlp"
+			}
+			s.DetectModalOpen = false
+			s.DetectModalTarget = ""
+			s.DetectCandidates = nil
+			s.DetectSelectedIdx = 0
+			a.applyDetectedBinaryLocked(target, chosen)
+		}
+	case "btn_detect_cancel", "detect_binary_dialog":
+		if ev.Node == "btn_detect_cancel" || ev.Kind == pluginapi.UIEventClose {
+			s.DetectModalOpen = false
+			s.DetectModalTarget = ""
+			s.DetectCandidates = nil
+			s.DetectSelectedIdx = 0
+		}
+
+	case "hist_clear":
+		if a.history != nil {
+			if err := a.history.ClearAll(); err != nil {
+				a.loggerLocked().Warn("failed to clear history", "err", pluginapi.RedactString(err.Error()))
+			}
+			s.History = a.loadHistoryLocked()
+			s.StatusMsg = "History cleared"
+		}
+
 	default:
 		if handled := a.handleDynamicNodeLocked(ev); handled {
 			return nil
@@ -514,7 +561,12 @@ func (a *App) handleShortcutLocked(key string) {
 	s := &a.state
 	switch key {
 	case "Escape":
-		if s.FullscreenOpen {
+		if s.DetectModalOpen {
+			s.DetectModalOpen = false
+			s.DetectModalTarget = ""
+			s.DetectCandidates = nil
+			s.DetectSelectedIdx = 0
+		} else if s.FullscreenOpen {
 			s.FullscreenOpen = false
 		}
 	case "Space", "k":
@@ -631,6 +683,17 @@ func (a *App) handleDynamicNodeLocked(ev pluginapi.UIEvent) bool {
 		a.mu.Unlock()
 		a.queueMgr.Remove(id)
 		return true
+	case strings.HasPrefix(ev.Node, "hist_del_"):
+		safeID := strings.TrimPrefix(ev.Node, "hist_del_")
+		if a.history != nil {
+			if entryID := resolveHistoryEntryID(s.History, safeID); entryID != "" {
+				if err := a.history.Delete(entryID); err != nil {
+					a.loggerLocked().Warn("failed to delete history item", "err", pluginapi.RedactString(err.Error()))
+				}
+				s.History = a.loadHistoryLocked()
+				s.StatusMsg = "History item removed"
+			}
+		}
 	}
 	return false
 }

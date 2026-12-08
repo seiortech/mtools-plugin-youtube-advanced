@@ -24,12 +24,14 @@ func (a *App) startPreview() {
 	}
 	cleanURL, err := engine.ParseURL(a.state.URL)
 	if err != nil {
+		a.loggerLocked().Warn("preview rejected invalid URL", "err", pluginapi.RedactString(err.Error()))
 		a.state.ErrorMsg = err.Error()
 		tree := RenderTree(a.state)
 		a.mu.Unlock()
 		a.renderTree(tree, true)
 		return
 	}
+	a.loggerLocked().Info("starting preview", "url", pluginapi.RedactURL(cleanURL))
 	if !a.state.HasYTDLP {
 		a.state.ErrorMsg = "yt-dlp is required to preview media. Click Download yt-dlp above."
 		tree := RenderTree(a.state)
@@ -155,6 +157,8 @@ func (a *App) startPreview() {
 			if meta.PlayableURL != "" {
 				if localURL, perr := a.setStreamProxyFromMetaLocked(meta, metaOpts.ProxyURL); perr == nil {
 					a.state.VideoStreamURL = localURL
+				} else {
+					a.loggerLocked().Warn("stream proxy setup failed", "err", pluginapi.RedactString(perr.Error()))
 				}
 			}
 			vid := engine.ExtractYouTubeVideoID(cleanURL)
@@ -165,6 +169,8 @@ func (a *App) startPreview() {
 				if embedURL, eerr := a.streamProxy.SetEmbedVideoID(vid); eerr == nil {
 					a.state.EmbedPreviewURL = embedURL
 					a.state.EmbedRev = a.streamProxy.EmbedRev()
+				} else {
+					a.loggerLocked().Warn("embed preview setup failed", "err", pluginapi.RedactString(eerr.Error()))
 				}
 			}
 			if a.state.VideoPreviewMode == "embed" && a.state.EmbedPreviewURL != "" {
@@ -347,6 +353,7 @@ func (a *App) applyMediaEventLocked(val string) {
 			if v != "" {
 				s.VideoErr = v
 				s.IsPlaying = false
+				a.loggerLocked().Warn("native video playback error", "err", pluginapi.RedactString(v))
 				if s.LocalPreviewAsset == "" && s.EmbedPreviewURL != "" {
 					s.UseWebPreview = true
 					s.FallbackReason = "stream_error"
@@ -355,6 +362,7 @@ func (a *App) applyMediaEventLocked(val string) {
 					if s.PreviewNote == "" {
 						s.PreviewNote = "Native stream unavailable — switched to YouTube web preview."
 					}
+					a.loggerLocked().Info("switched to web embed fallback", "reason", s.FallbackReason)
 				}
 			}
 		}
@@ -433,6 +441,7 @@ func (a *App) handleEmbedState(st preview.EmbedPlayerState) {
 	force := false
 
 	if st.ErrorCode != 0 && st.ErrorCode != s.EmbedErrCode {
+		a.loggerLocked().Warn("youtube embed player error", "code", st.ErrorCode)
 		s.IsPlaying = false
 		s.PlayEnded = false
 		s.EmbedErrCode = st.ErrorCode

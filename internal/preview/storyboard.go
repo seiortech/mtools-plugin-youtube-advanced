@@ -546,6 +546,7 @@ func SaveHDFrame(ctx context.Context, ffmpegBin, streamURL string, sec float64, 
 	}
 	if err := os.Rename(tmp, outPath); err != nil {
 		_ = os.Remove(tmp)
+		log.Error("HD frame snapshot rename failed", "file", filepath.Base(outPath), "err", pluginapi.RedactString(err.Error()))
 		return err
 	}
 	log.Info("HD frame snapshot saved", "file", filepath.Base(outPath), "duration_ms", time.Since(started).Milliseconds())

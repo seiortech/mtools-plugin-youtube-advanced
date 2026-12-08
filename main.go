@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/engine"
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/liveui"
+	"github.com/seiortech/mtools-sdk/job"
 	"github.com/seiortech/mtools-sdk/pluginapi"
 )
 
@@ -16,32 +19,65 @@ type ytRunner struct {
 	app     *liveui.App
 }
 
-func (r *ytRunner) resolveYTDLP(settings map[string]string) (string, error) {
-	if resolved, ok := pluginapi.NewSharedTools(settings).Resolve(settings["binary_path"], pluginapi.SharedToolSpec{
-		FileName:     "yt-dlp",
-		IsExecutable: true,
-		CheckPATH:    true,
-	}); ok {
-		return resolved, nil
+func resolvePluginDataDir(fallback string, settings map[string]string) string {
+	if settings != nil {
+		if dd := strings.TrimSpace(settings[pluginapi.SettingPluginDataDir]); dd != "" {
+			return filepath.Clean(dd)
+		}
 	}
-	return engine.ResolveBinary(settings["binary_path"], r.dataDir)
+	return fallback
 }
 
-func (r *ytRunner) resolveFFmpeg(settings map[string]string) (string, error) {
-	if resolved, ok := pluginapi.NewSharedTools(settings).Resolve(settings["ffmpeg_path"], pluginapi.SharedToolSpec{
-		FileName:     "ffmpeg",
-		IsExecutable: true,
-		CheckPATH:    true,
+func (r *ytRunner) resolveYTDLP(ctx context.Context, settings map[string]string) (string, error) {
+	if resolved, ok := pluginapi.NewSharedTools(settings).Resolve(settings["binary_path"], pluginapi.SharedToolSpec{
+		FileName:      "yt-dlp",
+		IsExecutable:  true,
+		CheckPATH:     true,
+		CheckSiblings: true,
 	}); ok {
 		return resolved, nil
 	}
-	return engine.ResolveFFmpeg(settings["ffmpeg_path"], r.dataDir)
+	dataDir := resolvePluginDataDir(r.dataDir, settings)
+	if p, err := engine.ResolveBinary(settings["binary_path"], dataDir); err == nil {
+		return p, nil
+	}
+	sharedDir := ""
+	if settings != nil {
+		sharedDir = settings[pluginapi.SettingSharedToolsDir]
+	}
+	if cands := engine.DiscoverYTDLP(ctx, settings["binary_path"], sharedDir, dataDir, false); len(cands) > 0 {
+		return cands[0].Path, nil
+	}
+	return "", engine.ErrMissingBinary
+}
+
+func (r *ytRunner) resolveFFmpeg(ctx context.Context, settings map[string]string) (string, error) {
+	if resolved, ok := pluginapi.NewSharedTools(settings).Resolve(settings["ffmpeg_path"], pluginapi.SharedToolSpec{
+		FileName:      "ffmpeg",
+		IsExecutable:  true,
+		CheckPATH:     true,
+		CheckSiblings: true,
+	}); ok {
+		return resolved, nil
+	}
+	dataDir := resolvePluginDataDir(r.dataDir, settings)
+	if p, err := engine.ResolveFFmpeg(settings["ffmpeg_path"], dataDir); err == nil {
+		return p, nil
+	}
+	sharedDir := ""
+	if settings != nil {
+		sharedDir = settings[pluginapi.SettingSharedToolsDir]
+	}
+	if cands := engine.DiscoverFFmpeg(ctx, settings["ffmpeg_path"], sharedDir, dataDir, false); len(cands) > 0 {
+		return cands[0].Path, nil
+	}
+	return "", engine.ErrMissingFFmpeg
 }
 
 func (r *ytRunner) Inspect(ctx context.Context, params pluginapi.InspectParams) (pluginapi.InspectResult, error) {
 	log := pluginapi.LoggerFromContext(ctx).With("component", "runner")
-	ytPath, ytErr := r.resolveYTDLP(params.Settings)
-	ffPath, ffErr := r.resolveFFmpeg(params.Settings)
+	ytPath, ytErr := r.resolveYTDLP(ctx, params.Settings)
+	ffPath, ffErr := r.resolveFFmpeg(ctx, params.Settings)
 
 	ytStatus := pluginapi.HelperStatus{Found: ytErr == nil, Path: ytPath}
 	if ytErr != nil {
@@ -80,7 +116,7 @@ func (r *ytRunner) Run(ctx context.Context, params pluginapi.RunParams, emit fun
 			targetDir = params.SharedToolsDir()
 		}
 		if targetDir == "" {
-			targetDir = filepath.Join(r.dataDir, "bin")
+			targetDir = filepath.Join(resolvePluginDataDir(r.dataDir, params.Settings), "bin")
 		}
 		dest, err := engine.EnsureYTDLPInDir(ctx, targetDir, func(done, total int64) {
 			pct := 50.0
@@ -107,7 +143,7 @@ func (r *ytRunner) Run(ctx context.Context, params pluginapi.RunParams, emit fun
 			targetDir = params.SharedToolsDir()
 		}
 		if targetDir == "" {
-			targetDir = filepath.Join(r.dataDir, "bin")
+			targetDir = filepath.Join(resolvePluginDataDir(r.dataDir, params.Settings), "bin")
 		}
 		dest, err := engine.EnsureFFmpegInDir(ctx, targetDir, func(done, total int64) {
 			pct := 50.0
@@ -128,8 +164,9 @@ func (r *ytRunner) Run(ctx context.Context, params pluginapi.RunParams, emit fun
 
 	case "update_ytdlp":
 		log.Info("updating yt-dlp")
-		ytPath, err := r.resolveYTDLP(params.Settings)
+		ytPath, err := r.resolveYTDLP(ctx, params.Settings)
 		if err != nil {
+			log.Warn("update_ytdlp failed: yt-dlp missing", "err", pluginapi.RedactString(err.Error()))
 			return pluginapi.RunResult{JobID: params.JobID}, err
 		}
 		msg, err := engine.UpdateYTDLP(ctx, ytPath)
@@ -141,11 +178,12 @@ func (r *ytRunner) Run(ctx context.Context, params pluginapi.RunParams, emit fun
 		return pluginapi.RunResult{JobID: params.JobID, Summary: msg}, nil
 
 	case "download":
-		ytPath, err := r.resolveYTDLP(params.Settings)
+		ytPath, err := r.resolveYTDLP(ctx, params.Settings)
 		if err != nil {
+			log.Warn("download failed: yt-dlp missing", "err", pluginapi.RedactString(err.Error()))
 			return pluginapi.RunResult{JobID: params.JobID}, err
 		}
-		ffPath, _ := r.resolveFFmpeg(params.Settings)
+		ffPath, _ := r.resolveFFmpeg(ctx, params.Settings)
 		outDir := liveui.ExpandHome(firstInput(params.Inputs, "output_dir"))
 		if outDir == "" {
 			outDir = liveui.ExpandHome(params.Settings["download_dir"])
@@ -174,12 +212,12 @@ func (r *ytRunner) Run(ctx context.Context, params pluginapi.RunParams, emit fun
 			opts.VideoStream = "bestvideo[height<=1080]"
 		}
 		log.Info("starting download action", "url", pluginapi.RedactURL(opts.URL), "out_dir", filepath.Base(outDir))
-		job := engine.DownloadJob{
+		dlJob := engine.DownloadJob{
 			BinaryPath:     ytPath,
 			FFmpegPath:     ffPath,
 			CommandOptions: opts,
 		}
-		res, err := job.RunWithRetry(ctx, engine.DefaultRetryPolicy(), func(p pluginapi.Progress) {
+		res, err := dlJob.RunWithRetry(ctx, engine.DefaultRetryPolicy(), func(p pluginapi.Progress) {
 			p.JobID = params.JobID
 			_ = emit(p)
 		})
@@ -188,9 +226,39 @@ func (r *ytRunner) Run(ctx context.Context, params pluginapi.RunParams, emit fun
 			return res, err
 		}
 		log.Info("download action complete", "outputs", len(res.Outputs))
+		if histDir := resolvePluginDataDir(r.dataDir, params.Settings); histDir != "" {
+			outFile := ""
+			if len(res.Outputs) > 0 {
+				outFile = res.Outputs[0]
+			}
+			title := filepath.Base(outFile)
+			if title == "" || title == "." {
+				title = "YouTube Download"
+			}
+			outDir := outDir
+			if outFile != "" {
+				outDir = filepath.Dir(outFile)
+			}
+			store := job.NewHistoryStore[job.HistoryEntry](filepath.Join(histDir, "history.json"))
+			if hErr := store.Add(job.HistoryEntry{
+				ID:          fmt.Sprintf("ytadv-rpc-%d", time.Now().UnixNano()),
+				Operation:   "download",
+				Title:       title,
+				Summary:     pluginapi.RedactString(res.Summary),
+				OutputFile:  outFile,
+				OutputDir:   outDir,
+				Outputs:     append([]string(nil), res.Outputs...),
+				FileCount:   len(res.Outputs),
+				Status:      "done",
+				CompletedAt: time.Now().UTC(),
+			}); hErr != nil {
+				log.Warn("failed to record rpc history", "err", pluginapi.RedactString(hErr.Error()))
+			}
+		}
 		return res, nil
 
 	default:
+		log.Warn("unknown rpc action")
 		return pluginapi.RunResult{JobID: params.JobID}, fmt.Errorf("unknown action: %s", params.Action)
 	}
 }

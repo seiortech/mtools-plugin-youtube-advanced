@@ -233,8 +233,10 @@ func defaultContentTypeForExt(ext string) string {
 // DownloadPreviewProxy downloads a lightweight 360p/480p progressive MP4 into
 // assetsDir (capped at 240 MiB) as a reliable local playback fallback.
 func DownloadPreviewProxy(ctx context.Context, ytdlpBin, ffmpegBin, rawURL, outPath string, opts engine.MetadataOptions, onProgress func(pct float64, detail string)) error {
+	log := pluginapi.LoggerFromContext(ctx).With("component", "preview")
 	cleanURL, err := engine.ParseURL(rawURL)
 	if err != nil {
+		log.Warn("preview proxy rejected invalid URL", "err", pluginapi.RedactString(err.Error()))
 		return err
 	}
 	if strings.TrimSpace(ytdlpBin) == "" {
@@ -243,6 +245,7 @@ func DownloadPreviewProxy(ctx context.Context, ytdlpBin, ffmpegBin, rawURL, outP
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return err
 	}
+	log.Info("downloading 360p preview proxy", "url", pluginapi.RedactURL(cleanURL), "file", filepath.Base(outPath))
 
 	tmpPath := outPath + ".part.mp4"
 	_ = os.Remove(tmpPath)
