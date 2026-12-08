@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/engine"
 	"github.com/seiortech/mtools-plugin-youtube-advanced/internal/liveui"
@@ -76,7 +75,7 @@ func (r *ytRunner) Run(ctx context.Context, params pluginapi.RunParams, emit fun
 	case "fetch_ytdlp":
 		log.Info("fetching yt-dlp")
 		_ = emit(pluginapi.Progress{JobID: params.JobID, Done: 5, Total: 100, Unit: "%", Message: "Downloading yt-dlp..."})
-		targetDir := expandHome(firstInput(params.Inputs, "output_dir"))
+		targetDir := liveui.ExpandHome(firstInput(params.Inputs, "output_dir"))
 		if targetDir == "" {
 			targetDir = params.SharedToolsDir()
 		}
@@ -103,7 +102,7 @@ func (r *ytRunner) Run(ctx context.Context, params pluginapi.RunParams, emit fun
 	case "fetch_ffmpeg":
 		log.Info("fetching ffmpeg")
 		_ = emit(pluginapi.Progress{JobID: params.JobID, Done: 5, Total: 100, Unit: "%", Message: "Downloading ffmpeg..."})
-		targetDir := expandHome(firstInput(params.Inputs, "output_dir"))
+		targetDir := liveui.ExpandHome(firstInput(params.Inputs, "output_dir"))
 		if targetDir == "" {
 			targetDir = params.SharedToolsDir()
 		}
@@ -147,12 +146,12 @@ func (r *ytRunner) Run(ctx context.Context, params pluginapi.RunParams, emit fun
 			return pluginapi.RunResult{JobID: params.JobID}, err
 		}
 		ffPath, _ := r.resolveFFmpeg(params.Settings)
-		outDir := expandHome(firstInput(params.Inputs, "output_dir"))
+		outDir := liveui.ExpandHome(firstInput(params.Inputs, "output_dir"))
 		if outDir == "" {
-			outDir = expandHome(params.Settings["download_dir"])
+			outDir = liveui.ExpandHome(params.Settings["download_dir"])
 		}
 		if outDir == "" {
-			outDir = expandHome("~/Downloads")
+			outDir = liveui.ExpandHome("~/Downloads")
 		}
 		opts := engine.CommandOptions{
 			URL:            firstInput(params.Inputs, "url"),
@@ -194,25 +193,6 @@ func (r *ytRunner) Run(ctx context.Context, params pluginapi.RunParams, emit fun
 	default:
 		return pluginapi.RunResult{JobID: params.JobID}, fmt.Errorf("unknown action: %s", params.Action)
 	}
-}
-
-func expandHome(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "" {
-		return ""
-	}
-	if p == "~" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			return filepath.Clean(home)
-		}
-		return p
-	}
-	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			return filepath.Join(home, p[2:])
-		}
-	}
-	return filepath.Clean(p)
 }
 
 func firstInput(inputs map[string][]string, key string) string {

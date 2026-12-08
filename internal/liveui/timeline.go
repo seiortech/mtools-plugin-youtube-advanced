@@ -113,7 +113,7 @@ func ParseTimestamp(raw string) (float64, bool) {
 	var total float64
 	for _, p := range parts {
 		v, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
-		if err != nil || v < 0 {
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 			return 0, false
 		}
 		total = total*60 + v
