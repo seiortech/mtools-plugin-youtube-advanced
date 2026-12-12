@@ -20,6 +20,23 @@ import (
 	"github.com/seiortech/mtools-sdk/pluginapi"
 )
 
+func TestVersionMatchesManifest(t *testing.T) {
+	mRaw, err := os.ReadFile("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m pluginapi.Manifest
+	if err := json.Unmarshal(mRaw, &m); err != nil {
+		t.Fatalf("unmarshal manifest.json: %v", err)
+	}
+	if _, err := pluginapi.CompareVersions(m.Version, m.Version); err != nil {
+		t.Fatalf("manifest version %q invalid: %v", m.Version, err)
+	}
+	if m.Version != pluginVersion {
+		t.Fatalf("pluginVersion = %q, want manifest.json version %q", pluginVersion, m.Version)
+	}
+}
+
 func TestManifestAndSurfacesValid(t *testing.T) {
 	mRaw, err := os.ReadFile("manifest.json")
 	if err != nil {
@@ -80,7 +97,7 @@ func TestServeLiveRoundtrip(t *testing.T) {
 	identity := pluginapi.InitializeResult{
 		Protocol: pluginapi.Protocol,
 		PluginID: "com.mtools.youtube-advanced",
-		Version:  "1.0.0",
+		Version:  pluginVersion,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -108,7 +125,7 @@ func TestServeLiveRoundtrip(t *testing.T) {
 	send(1, "initialize", pluginapi.InitializeParams{
 		Protocol: pluginapi.Protocol,
 		PluginID: "com.mtools.youtube-advanced",
-		Version:  "1.0.0",
+		Version:  pluginVersion,
 	})
 	initResp, err := pluginapi.ReadMessage(reader)
 	if err != nil || initResp.Error != nil {

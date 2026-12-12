@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "com.mtools.youtube-advanced",
   "name": "YouTube Advanced Downloader",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "description": "Live UI media downloader with visual filmstrip trim timeline, multi-clip cut list, batch queue, presets, SponsorBlock overlay, subtitle chips, and HD frame snapshots.",
   "publisher": {
     "name": "mtools Team"
